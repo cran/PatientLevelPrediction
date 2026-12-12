@@ -12,7 +12,7 @@
 
 <meta name="author" content="Jenna Reps, Egill Fridgeirsson" />
 
-<meta name="date" content="2026-11-20" />
+<meta name="date" content="2026-12-12" />
 
 <title>Adding Custom Feature Engineering Functions</title>
 
@@ -342,7 +342,7 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 <h1 class="title toc-ignore">Adding Custom Feature Engineering
 Functions</h1>
 <h4 class="author">Jenna Reps, Egill Fridgeirsson</h4>
-<h4 class="date">2026-11-20</h4>
+<h4 class="date">2026-12-12</h4>
 
 
 
@@ -370,136 +370,149 @@ valid and outputs these as a list of class ‘featureEngineeringSettings’
 with the ‘fun’ attribute specifying the ‘implement’ function to
 call.</p>
 <p>The ‘implement’ function, e.g.,
-implement&lt;FeatureEngineeringFunctionName&gt;, must take as input:</p>
+implement&lt;FeatureEngineeringFunctionName&gt;, is called twice: once
+on the training data, to learn what it needs and change the data, and
+again whenever the model is applied to new data, to make the same change
+there. It must take as input:</p>
 <ul>
 <li><p><code>trainData</code> - a list containing:</p>
 <ul>
-<li><p><code>covariateData</code>: the
-<code>plpData$covariateData</code>restricted to the training
-patients</p></li>
-<li><p><code>labels</code>: a data frame that contain
-<code>rowId</code>(patient identifier) and <code>outcomeCount</code>
-(the class labels)</p></li>
-<li><p><code>folds</code>: a data.frame that contains <code>rowId</code>
-(patient identifier) and <code>index</code> (the cross validation
-fold)</p></li>
+<li><p><code>covariateData</code>: the covariates. During training these
+are the covariates of the training patients. When the model is applied,
+they are the covariates of the data it is applied to, which can include
+patients outside the population being predicted.</p></li>
+<li><p><code>labels</code>: a data frame with one row per patient,
+containing <code>rowId</code> (patient identifier), the other columns of
+the study population such as <code>ageYear</code> and
+<code>gender</code>, and <code>outcomeCount</code> (the class labels)
+when it is known. When a model is applied to a full <code>plpData</code>
+without labels, for example by <code>pfi()</code>, <code>labels</code>
+is missing and <code>cohorts</code> holds the patients instead.</p></li>
+<li><p><code>folds</code>: a data frame that contains <code>rowId</code>
+(patient identifier) and <code>index</code> (the cross validation fold).
+This is only present during training.</p></li>
 </ul></li>
 <li><p><code>featureEngineeringSettings</code> - the output of your
 create&lt;FeatureEngineeringFunctionName&gt;</p></li>
+<li><p>any further arguments you recorded during training (see below),
+such as values learned from the training data. Give them a
+<code>NULL</code> default: they are <code>NULL</code> during training
+and set when the model is applied to new data.</p></li>
 </ul>
-<p>The ‘implement’ function can then do any manipulation of the
-<code>trainData</code> (adding new features or removing features) but
-must output a <code>trainData</code> object containing the new
-<code>covariateData</code>, <code>labels</code> and <code>folds</code>
-for the training data patients.</p>
+<p>The ‘implement’ function can then do any manipulation of
+<code>trainData$covariateData</code> (adding new features or removing
+features). It should:</p>
+<ol style="list-style-type: decimal">
+<li><p>Change <code>trainData$covariateData</code> directly.
+PatientLevelPrediction always passes data that it owns: during training
+this is the training set made when the data were split, and when a model
+is applied it is a copy made before the first step runs. You do not need
+to copy the data yourself, and the caller’s data is never
+changed.</p></li>
+<li><p>Call <code>recordFeatureEngineeringStep()</code> with the name of
+the ‘implement’ function and the arguments it needs to repeat the step
+on new data, typically the <code>featureEngineeringSettings</code> and
+the learned values. The model is saved as JSON, so these should be
+numbers, strings, logicals, data frames or lists of these, not fitted
+model objects.</p></li>
+<li><p>Return <code>trainData</code>.</p></li>
+</ol>
+<p>When the model is applied to new data, PatientLevelPrediction calls
+each recorded step in the order it was recorded, with
+<code>trainData</code> and the recorded arguments.</p>
 </div>
 <div id="example" class="section level1">
 <h1>Example</h1>
-<p>Let’s consider the situation where we wish to create an age spline
-feature. To make this custom feature engineering function we need to
-write the ‘create’ and ‘implement’ R functions.</p>
+<p>Let’s consider the situation where we wish to cap a continuous
+covariate at a quantile of its training values, so that extreme values
+do not dominate the model. The cap is learned from the training data and
+must be reused, not recomputed, when the model is applied to new
+data.</p>
 <div id="create-function" class="section level2">
 <h2>Create function</h2>
-<p>Our age spline feature function will create a new feature using the
-<code>plpData$cohorts$ageYear</code> column. We will implement a
-restricted cubic spline that requires specifying the number of knots.
-Therefore, the inputs for this are: <code>knots</code> - an
-integer/double specifying the number of knots.</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>createAgeSpline <span class="ot">&lt;-</span> <span class="cf">function</span>(<span class="at">knots =</span> <span class="dv">5</span>) {</span>
+<p>The inputs are the <code>covariateId</code> of the covariate to cap
+and the <code>quantile</code> to cap it at.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>createCapCovariate <span class="ot">&lt;-</span> <span class="cf">function</span>(covariateId, <span class="at">quantile =</span> <span class="fl">0.99</span>) {</span>
 <span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>  <span class="co"># create list of inputs to implement function</span></span>
 <span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>  featureEngineeringSettings <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>    <span class="at">knots =</span> knots</span>
-<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>  )</span>
-<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a></span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>  <span class="co"># specify the function that will implement the sampling</span></span>
-<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>  <span class="fu">attr</span>(featureEngineeringSettings, <span class="st">&quot;fun&quot;</span>) <span class="ot">&lt;-</span> <span class="st">&quot;implementAgeSplines&quot;</span></span>
-<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a></span>
-<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>  <span class="co"># make sure the object returned is of class &quot;sampleSettings&quot;</span></span>
-<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a>  <span class="fu">class</span>(featureEngineeringSettings) <span class="ot">&lt;-</span> <span class="st">&quot;featureEngineeringSettings&quot;</span></span>
-<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a>  <span class="fu">return</span>(featureEngineeringSettings)</span>
-<span id="cb1-13"><a href="#cb1-13" tabindex="-1"></a>}</span></code></pre></div>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>    <span class="at">covariateId =</span> covariateId,</span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>    <span class="at">quantile =</span> quantile</span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a>  )</span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>  <span class="co"># specify the function that will implement the feature engineering</span></span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a>  <span class="fu">attr</span>(featureEngineeringSettings, <span class="st">&quot;fun&quot;</span>) <span class="ot">&lt;-</span> <span class="st">&quot;implementCapCovariate&quot;</span></span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a>  <span class="co"># make sure the object returned is of class &quot;featureEngineeringSettings&quot;</span></span>
+<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a>  <span class="fu">class</span>(featureEngineeringSettings) <span class="ot">&lt;-</span> <span class="st">&quot;featureEngineeringSettings&quot;</span></span>
+<span id="cb1-13"><a href="#cb1-13" tabindex="-1"></a>  <span class="fu">return</span>(featureEngineeringSettings)</span>
+<span id="cb1-14"><a href="#cb1-14" tabindex="-1"></a>}</span></code></pre></div>
 <p>We now need to create the ‘implement’ function
-<code>implementAgeSplines()</code></p>
+<code>implementCapCovariate()</code></p>
 </div>
 <div id="implement-function" class="section level2">
 <h2>Implement function</h2>
-<p>All ‘implement’ functions must take as input the
-<code>trainData</code> and the <code>featureEngineeringSettings</code>
-(this is the output of the ‘create’ function). They must return a
-<code>trainData</code> object containing the new
-<code>covariateData</code>, <code>labels</code> and
-<code>folds</code>.</p>
-<p>In our example, the <code>createAgeSpline()</code> will return a list
-with ‘knots’. The <code>featureEngineeringSettings</code> therefore
-contains this.</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>implementAgeSplines <span class="ot">&lt;-</span> <span class="cf">function</span>(trainData, featureEngineeringSettings, <span class="at">model =</span> <span class="cn">NULL</span>) {</span>
-<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="co"># if there is a model, it means this function is called through applyFeatureengineering, meaning it   # should apply the model fitten on training data to the test data</span></span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">is.null</span>(model)) {</span>
-<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>    knots <span class="ot">&lt;-</span> featureEngineeringSettings<span class="sc">$</span>knots</span>
-<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>    ageData <span class="ot">&lt;-</span> trainData<span class="sc">$</span>labels</span>
-<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>    y <span class="ot">&lt;-</span> ageData<span class="sc">$</span>outcomeCount</span>
-<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>    X <span class="ot">&lt;-</span> ageData<span class="sc">$</span>ageYear</span>
-<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>    model <span class="ot">&lt;-</span> mgcv<span class="sc">::</span><span class="fu">gam</span>(</span>
-<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>      y <span class="sc">~</span> <span class="fu">s</span>(X, <span class="at">bs =</span> <span class="st">&quot;cr&quot;</span>, <span class="at">k =</span> knots, <span class="at">m =</span> <span class="dv">2</span>)</span>
-<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>    )</span>
-<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>      <span class="at">rowId =</span> ageData<span class="sc">$</span>rowId,</span>
-<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>      <span class="at">covariateId =</span> <span class="dv">2002</span>,</span>
-<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>      <span class="at">covariateValue =</span> model<span class="sc">$</span>fitted.values</span>
-<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>    )</span>
-<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
-<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>    ageData <span class="ot">&lt;-</span> trainData<span class="sc">$</span>labels</span>
-<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>    X <span class="ot">&lt;-</span> trainData<span class="sc">$</span>labels<span class="sc">$</span>ageYear</span>
-<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a>    y <span class="ot">&lt;-</span> ageData<span class="sc">$</span>outcomeCount</span>
-<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">y =</span> y, <span class="at">X =</span> X)</span>
-<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>    yHat <span class="ot">&lt;-</span> <span class="fu">predict</span>(model, newData)</span>
-<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb2-23"><a href="#cb2-23" tabindex="-1"></a>      <span class="at">rowId =</span> trainData<span class="sc">$</span>labels<span class="sc">$</span>rowId,</span>
-<span id="cb2-24"><a href="#cb2-24" tabindex="-1"></a>      <span class="at">covariateId =</span> <span class="dv">2002</span>,</span>
-<span id="cb2-25"><a href="#cb2-25" tabindex="-1"></a>      <span class="at">covariateValue =</span> yHat</span>
-<span id="cb2-26"><a href="#cb2-26" tabindex="-1"></a>    )</span>
-<span id="cb2-27"><a href="#cb2-27" tabindex="-1"></a>  }</span>
-<span id="cb2-28"><a href="#cb2-28" tabindex="-1"></a></span>
-<span id="cb2-29"><a href="#cb2-29" tabindex="-1"></a>  <span class="co"># remove existing age if in covariates</span></span>
-<span id="cb2-30"><a href="#cb2-30" tabindex="-1"></a>  trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates <span class="ot">&lt;-</span> trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates <span class="sc">|&gt;</span></span>
-<span id="cb2-31"><a href="#cb2-31" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">filter</span>(<span class="sc">!</span>.data<span class="sc">$</span>covariateId <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">1002</span>))</span>
-<span id="cb2-32"><a href="#cb2-32" tabindex="-1"></a></span>
-<span id="cb2-33"><a href="#cb2-33" tabindex="-1"></a>  <span class="co"># update covRef</span></span>
-<span id="cb2-34"><a href="#cb2-34" tabindex="-1"></a>  Andromeda<span class="sc">::</span><span class="fu">appendToTable</span>(</span>
-<span id="cb2-35"><a href="#cb2-35" tabindex="-1"></a>    trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariateRef,</span>
-<span id="cb2-36"><a href="#cb2-36" tabindex="-1"></a>    <span class="fu">data.frame</span>(</span>
-<span id="cb2-37"><a href="#cb2-37" tabindex="-1"></a>      <span class="at">covariateId =</span> <span class="dv">2002</span>,</span>
-<span id="cb2-38"><a href="#cb2-38" tabindex="-1"></a>      <span class="at">covariateName =</span> <span class="st">&quot;Cubic restricted age splines&quot;</span>,</span>
-<span id="cb2-39"><a href="#cb2-39" tabindex="-1"></a>      <span class="at">analysisId =</span> <span class="dv">2</span>,</span>
-<span id="cb2-40"><a href="#cb2-40" tabindex="-1"></a>      <span class="at">conceptId =</span> <span class="dv">2002</span></span>
-<span id="cb2-41"><a href="#cb2-41" tabindex="-1"></a>    )</span>
-<span id="cb2-42"><a href="#cb2-42" tabindex="-1"></a>  )</span>
-<span id="cb2-43"><a href="#cb2-43" tabindex="-1"></a></span>
-<span id="cb2-44"><a href="#cb2-44" tabindex="-1"></a>  <span class="co"># update covariates</span></span>
-<span id="cb2-45"><a href="#cb2-45" tabindex="-1"></a>  Andromeda<span class="sc">::</span><span class="fu">appendToTable</span>(trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates, newData)</span>
-<span id="cb2-46"><a href="#cb2-46" tabindex="-1"></a></span>
-<span id="cb2-47"><a href="#cb2-47" tabindex="-1"></a>  featureEngineering <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb2-48"><a href="#cb2-48" tabindex="-1"></a>    <span class="at">funct =</span> <span class="st">&quot;implementAgeSplines&quot;</span>,</span>
-<span id="cb2-49"><a href="#cb2-49" tabindex="-1"></a>    <span class="at">settings =</span> <span class="fu">list</span>(</span>
-<span id="cb2-50"><a href="#cb2-50" tabindex="-1"></a>      <span class="at">featureEngineeringSettings =</span> featureEngineeringSettings,</span>
-<span id="cb2-51"><a href="#cb2-51" tabindex="-1"></a>      <span class="at">model =</span> model</span>
-<span id="cb2-52"><a href="#cb2-52" tabindex="-1"></a>    )</span>
-<span id="cb2-53"><a href="#cb2-53" tabindex="-1"></a>  )</span>
-<span id="cb2-54"><a href="#cb2-54" tabindex="-1"></a></span>
-<span id="cb2-55"><a href="#cb2-55" tabindex="-1"></a>  <span class="fu">attr</span>(trainData<span class="sc">$</span>covariateData, <span class="st">&quot;metaData&quot;</span>)<span class="sc">$</span>featureEngineering <span class="ot">&lt;-</span> <span class="fu">listAppend</span>(</span>
-<span id="cb2-56"><a href="#cb2-56" tabindex="-1"></a>    <span class="fu">attr</span>(trainData<span class="sc">$</span>covariateData, <span class="st">&quot;metaData&quot;</span>)<span class="sc">$</span>featureEngineering,</span>
-<span id="cb2-57"><a href="#cb2-57" tabindex="-1"></a>    featureEngineering</span>
-<span id="cb2-58"><a href="#cb2-58" tabindex="-1"></a>  )</span>
-<span id="cb2-59"><a href="#cb2-59" tabindex="-1"></a></span>
-<span id="cb2-60"><a href="#cb2-60" tabindex="-1"></a>  <span class="fu">return</span>(trainData)</span>
-<span id="cb2-61"><a href="#cb2-61" tabindex="-1"></a>}</span></code></pre></div>
+<p>The learned value is the cap. It is <code>NULL</code> during
+training, where it is computed from the training data, and it is the
+recorded value when the model is applied to new data.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>implementCapCovariate <span class="ot">&lt;-</span> <span class="cf">function</span>(trainData, featureEngineeringSettings, <span class="at">cap =</span> <span class="cn">NULL</span>) {</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  covariateId <span class="ot">&lt;-</span> featureEngineeringSettings<span class="sc">$</span>covariateId</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a></span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>  <span class="co"># during training, learn the cap from the training data</span></span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">is.null</span>(cap)) {</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>    cap <span class="ot">&lt;-</span> trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates <span class="sc">|&gt;</span></span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>      dplyr<span class="sc">::</span><span class="fu">filter</span>(.data<span class="sc">$</span>covariateId <span class="sc">==</span> <span class="sc">!!</span>covariateId) <span class="sc">|&gt;</span></span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>      dplyr<span class="sc">::</span><span class="fu">pull</span>(.data<span class="sc">$</span>covariateValue) <span class="sc">|&gt;</span></span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>      stats<span class="sc">::</span><span class="fu">quantile</span>(featureEngineeringSettings<span class="sc">$</span>quantile, <span class="at">names =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  }</span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a></span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>  <span class="co"># change the data in place</span></span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>  trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates <span class="ot">&lt;-</span> trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates <span class="sc">|&gt;</span></span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">mutate</span>(<span class="at">covariateValue =</span> dplyr<span class="sc">::</span><span class="fu">if_else</span>(</span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>      .data<span class="sc">$</span>covariateId <span class="sc">==</span> <span class="sc">!!</span>covariateId <span class="sc">&amp;</span> .data<span class="sc">$</span>covariateValue <span class="sc">&gt;</span> <span class="sc">!!</span>cap,</span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>      <span class="sc">!!</span>cap,</span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>      .data<span class="sc">$</span>covariateValue</span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>    ))</span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a></span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>  <span class="co"># record how to repeat this step when the model is applied to new data</span></span>
+<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>  trainData <span class="ot">&lt;-</span> <span class="fu">recordFeatureEngineeringStep</span>(</span>
+<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>    trainData,</span>
+<span id="cb2-23"><a href="#cb2-23" tabindex="-1"></a>    <span class="at">funct =</span> <span class="st">&quot;implementCapCovariate&quot;</span>,</span>
+<span id="cb2-24"><a href="#cb2-24" tabindex="-1"></a>    <span class="at">settings =</span> <span class="fu">list</span>(</span>
+<span id="cb2-25"><a href="#cb2-25" tabindex="-1"></a>      <span class="at">featureEngineeringSettings =</span> featureEngineeringSettings,</span>
+<span id="cb2-26"><a href="#cb2-26" tabindex="-1"></a>      <span class="at">cap =</span> cap</span>
+<span id="cb2-27"><a href="#cb2-27" tabindex="-1"></a>    )</span>
+<span id="cb2-28"><a href="#cb2-28" tabindex="-1"></a>  )</span>
+<span id="cb2-29"><a href="#cb2-29" tabindex="-1"></a></span>
+<span id="cb2-30"><a href="#cb2-30" tabindex="-1"></a>  <span class="fu">return</span>(trainData)</span>
+<span id="cb2-31"><a href="#cb2-31" tabindex="-1"></a>}</span></code></pre></div>
+</div>
+<div id="using-it" class="section level2">
+<h2>Using it</h2>
+<p>Pass the settings to <code>runPlp()</code> and turn feature
+engineering on in the execute settings. Here age (covariateId 1002) is
+capped at its 99th percentile in the training data:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>capAge <span class="ot">&lt;-</span> <span class="fu">createCapCovariate</span>(<span class="at">covariateId =</span> <span class="dv">1002</span>, <span class="at">quantile =</span> <span class="fl">0.99</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>plpResult <span class="ot">&lt;-</span> <span class="fu">runPlp</span>(</span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>  <span class="at">plpData =</span> plpData,</span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>  <span class="at">outcomeId =</span> <span class="dv">3</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>  <span class="at">featureEngineeringSettings =</span> capAge,</span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>  <span class="at">executeSettings =</span> <span class="fu">createExecuteSettings</span>(</span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a>    <span class="at">runSplitData =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a>    <span class="at">runFeatureEngineering =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a>    <span class="at">runModelDevelopment =</span> <span class="cn">TRUE</span></span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a>  ),</span>
+<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a>  <span class="at">saveDirectory =</span> <span class="fu">file.path</span>(<span class="fu">tempdir</span>(), <span class="st">&quot;capAge&quot;</span>)</span>
+<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a>)</span></code></pre></div>
+<p>The test set, <code>predictPlp()</code> and external validation then
+cap age at the value learned from the training data.</p>
 </div>
 </div>
 <div id="acknowledgments" class="section level1">
 <h1>Acknowledgments</h1>
 <p>Considerable work has been dedicated to provide the
 <code>PatientLevelPrediction</code> package.</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">citation</span>(<span class="st">&quot;PatientLevelPrediction&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">citation</span>(<span class="st">&quot;PatientLevelPrediction&quot;</span>)</span></code></pre></div>
 <pre><code>## To cite PatientLevelPrediction in publications use:
 ## 
 ##   Reps JM, Schuemie MJ, Suchard MA, Ryan PB, Rijnbeek P (2018). &quot;Design

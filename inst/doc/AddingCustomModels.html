@@ -12,7 +12,7 @@
 
 <meta name="author" content="Jenna Reps, Martijn J. Schuemie, Patrick B. Ryan, Peter R. Rijnbeek" />
 
-<meta name="date" content="2026-11-20" />
+<meta name="date" content="2026-12-12" />
 
 <title>Adding Custom Patient-Level Prediction Algorithms</title>
 
@@ -343,7 +343,7 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 Algorithms</h1>
 <h4 class="author">Jenna Reps, Martijn J. Schuemie, Patrick B. Ryan,
 Peter R. Rijnbeek</h4>
-<h4 class="date">2026-11-20</h4>
+<h4 class="date">2026-12-12</h4>
 
 
 
@@ -367,283 +367,255 @@ repository</a>.</strong></p>
 </div>
 <div id="algorithm-code-structure" class="section level1">
 <h1>Algorithm Code Structure</h1>
-<p>Each algorithm in the package should be implemented in its own
-&lt;Name&gt;.R file containing a set&lt;Name&gt; function, a
-fit&lt;Name&gt; function and a predict&lt;Name&gt; function.
-Occasionally the fit and prediction functions may be reused (if using an
-R classifier see RClassifier.R or if using a scikit-learn classifier see
-SklearnClassifier.R). We will now describe each of these functions in
-more detail below.</p>
+<p>A model is described by a set&lt;Name&gt; function that returns its
+<code>modelSettings</code>. PatientLevelPrediction does the rest:
+<code>fitClassifier()</code> prepares the data, runs the hyperparameter
+search with cross-validation, fits the final model and builds the
+<code>plpModel</code>, and <code>predictPlp()</code>,
+<code>savePlpModel()</code> and <code>loadPlpModel()</code> use the same
+settings later. The model itself supplies a few functions, the hooks,
+which are named in its settings. The xgboost model in
+<code>GradientBoostingMachine.R</code> is a complete example.</p>
 <div id="set" class="section level2">
 <h2>Set</h2>
-<p>The set&lt;Name&gt; is a function that takes as input the different
-hyper-parameter values to do a grid search when training. The output of
-the functions needs to be a list as class <code>modelSettings</code>
-containing:</p>
+<p>The set&lt;Name&gt; function takes the hyperparameter values to
+search and returns a list of class <code>modelSettings</code> with:</p>
 <ul>
-<li>param - a list of hyper-parameter values that can be used by
-<code>createHyperparameterSettings</code></li>
-<li>settings - the settings such as modelName, trainRFunction,
-predictRFunction, varImpRFunction and seed</li>
-<li>fitFunction - a string specifying what function to call to fit the
-model, generally the existing fitBinaryClassifier can be used for most
-models</li>
+<li>param - a named list of hyperparameter values;
+<code>createHyperparameterSettings()</code> decides how candidates are
+drawn from them (a grid by default)</li>
+<li>settings - the model’s settings and its hooks:
+<ul>
+<li>modelName, modelType (<code>&quot;binary&quot;</code>) and seed</li>
+<li>prepareData - turns the training data into what train expects,
+usually <code>&quot;toSparseM&quot;</code> (a sparse matrix with one row per
+patient). If it has a <code>settings</code> argument, it also gets these
+settings.</li>
+<li>train - fits the model for one set of hyperparameters</li>
+<li>predict - predicts risks with a fitted model</li>
+<li>variableImportance - gives the importance of each covariate</li>
+<li>saveType - how the fitted model is saved: the name of a save handler
+(see below), <code>&quot;RtoJson&quot;</code> for a model that is an R list, or
+<code>&quot;file&quot;</code> for a model that is a folder of files</li>
+</ul></li>
 </ul>
-<p>The param object can have a setttings attribute containing any extra
-settings. For example to specify the model name and the seed used for
-reproducibility:</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>settings <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>  <span class="at">seed =</span> <span class="dv">12</span>,</span>
-<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>  <span class="at">modelName =</span> <span class="st">&quot;Special classifier&quot;</span>,</span>
-<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>  <span class="at">trainRFunction =</span> <span class="st">&#39;madeupFit&#39;</span>, <span class="co"># this will be called to train the made up model</span></span>
-<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>  <span class="at">predictRFunction =</span> <span class="st">&#39;madeupPrediction&#39;</span>, <span class="co"># this will be called to make predictions</span></span>
-<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a>  <span class="at">varImpRFunction =</span> <span class="st">&#39;madeupVarImp&#39;</span> <span class="co"># this will be called to get variable importance</span></span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>)</span></code></pre></div>
-<p>For example, if you were adding a model called madeUp that has two
-hyper-parameters then the set function should be:</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>setMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(<span class="at">a =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">10</span>), <span class="at">b =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="cn">NULL</span>) {</span>
-<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="co"># add input checks here...</span></span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a></span>
-<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>  param <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>    <span class="at">a =</span> a,</span>
-<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>    <span class="at">b =</span> b</span>
-<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>    )</span>
-<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a></span>
-<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>  settings <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>    <span class="at">modelName =</span> <span class="st">&quot;Made Up&quot;</span>,</span>
-<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>    <span class="at">requiresDenseMatrix =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>    <span class="at">seed =</span> seed,</span>
-<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>    <span class="at">trainRFunction =</span> <span class="st">&#39;madeupFit&#39;</span>, <span class="co"># this will be called to train the made up model</span></span>
-<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>    <span class="at">predictRFunction =</span> <span class="st">&#39;madeupPrediction&#39;</span>, <span class="co"># this will be called to make predictions</span></span>
-<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>    <span class="at">varImpRFunction =</span> <span class="st">&#39;madeupVarImp&#39;</span>, <span class="co"># this will be called to get variable importance</span></span>
-<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>    <span class="at">saveToJson =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>    <span class="at">saveType =</span> <span class="st">&quot;file&quot;</span></span>
-<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>  )</span>
-<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a></span>
-<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>  <span class="co"># now create list of all combinations:</span></span>
-<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>  result <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>    <span class="at">fitFunction =</span> <span class="st">&quot;fitBinaryClassifier&quot;</span>, <span class="co"># this will be called to train the made up model</span></span>
-<span id="cb2-23"><a href="#cb2-23" tabindex="-1"></a>    <span class="at">param =</span> param,</span>
-<span id="cb2-24"><a href="#cb2-24" tabindex="-1"></a>    <span class="at">settings =</span> settings</span>
-<span id="cb2-25"><a href="#cb2-25" tabindex="-1"></a>  )</span>
-<span id="cb2-26"><a href="#cb2-26" tabindex="-1"></a>  <span class="fu">class</span>(result) <span class="ot">&lt;-</span> <span class="st">&quot;modelSettings&quot;</span></span>
-<span id="cb2-27"><a href="#cb2-27" tabindex="-1"></a></span>
-<span id="cb2-28"><a href="#cb2-28" tabindex="-1"></a>  <span class="fu">return</span>(result)</span>
-<span id="cb2-29"><a href="#cb2-29" tabindex="-1"></a>}</span></code></pre></div>
+<p>Each hook can be a function, the name of a function, or
+<code>&quot;pkg::function&quot;</code>. A name is looked up in
+PatientLevelPrediction and then on the search path, so plain names are
+meant for the package’s own functions; <code>&quot;pkg::function&quot;</code> is
+an exported function of an installed package, which is loaded but does
+not need to be attached. Use the <code>&quot;pkg::function&quot;</code> form for
+hooks in your own package, so that saved models still work in a new R
+session. All hooks are looked up before fitting starts, so a misspelled
+one fails at once.</p>
+<p>For example, a model called madeUp with two hyperparameters:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>setMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(<span class="at">a =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">10</span>), <span class="at">b =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="cn">NULL</span>) {</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>  <span class="co"># add input checks here...</span></span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">is.null</span>(seed)) {</span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>    seed <span class="ot">&lt;-</span> <span class="fu">sample</span>(<span class="dv">100000</span>, <span class="dv">1</span>)</span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>  }</span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>  param <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>    <span class="at">a =</span> a,</span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a>    <span class="at">b =</span> b</span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>  )</span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a></span>
+<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a>  settings <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb1-13"><a href="#cb1-13" tabindex="-1"></a>    <span class="at">modelName =</span> <span class="st">&quot;Made Up&quot;</span>,</span>
+<span id="cb1-14"><a href="#cb1-14" tabindex="-1"></a>    <span class="at">modelType =</span> <span class="st">&quot;binary&quot;</span>,</span>
+<span id="cb1-15"><a href="#cb1-15" tabindex="-1"></a>    <span class="at">seed =</span> seed,</span>
+<span id="cb1-16"><a href="#cb1-16" tabindex="-1"></a>    <span class="at">prepareData =</span> <span class="st">&quot;toSparseM&quot;</span>,</span>
+<span id="cb1-17"><a href="#cb1-17" tabindex="-1"></a>    <span class="at">train =</span> <span class="st">&quot;myPackage::fitMadeUp&quot;</span>,</span>
+<span id="cb1-18"><a href="#cb1-18" tabindex="-1"></a>    <span class="at">predict =</span> <span class="st">&quot;myPackage::predictMadeUp&quot;</span>,</span>
+<span id="cb1-19"><a href="#cb1-19" tabindex="-1"></a>    <span class="at">variableImportance =</span> <span class="st">&quot;myPackage::varImpMadeUp&quot;</span>,</span>
+<span id="cb1-20"><a href="#cb1-20" tabindex="-1"></a>    <span class="at">saveType =</span> <span class="st">&quot;myPackage::saveLoadMadeUp&quot;</span></span>
+<span id="cb1-21"><a href="#cb1-21" tabindex="-1"></a>  )</span>
+<span id="cb1-22"><a href="#cb1-22" tabindex="-1"></a></span>
+<span id="cb1-23"><a href="#cb1-23" tabindex="-1"></a>  result <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb1-24"><a href="#cb1-24" tabindex="-1"></a>    <span class="at">param =</span> param,</span>
+<span id="cb1-25"><a href="#cb1-25" tabindex="-1"></a>    <span class="at">settings =</span> settings</span>
+<span id="cb1-26"><a href="#cb1-26" tabindex="-1"></a>  )</span>
+<span id="cb1-27"><a href="#cb1-27" tabindex="-1"></a>  <span class="fu">class</span>(result) <span class="ot">&lt;-</span> <span class="st">&quot;modelSettings&quot;</span></span>
+<span id="cb1-28"><a href="#cb1-28" tabindex="-1"></a></span>
+<span id="cb1-29"><a href="#cb1-29" tabindex="-1"></a>  <span class="fu">return</span>(result)</span>
+<span id="cb1-30"><a href="#cb1-30" tabindex="-1"></a>}</span></code></pre></div>
 </div>
-<div id="fit" class="section level2">
-<h2>Fit</h2>
-<p>This function specified by <code>trainRFunction</code> should train
-your custom model for a given hyper parameter setting. The takes as
-input:</p>
+<div id="train" class="section level2">
+<h2>Train</h2>
+<p>The train hook fits the model for one candidate. It gets:</p>
 <ul>
-<li>dataMatrix - a sparse matrix with rows as patient and columns as
-features</li>
-<li>labels - a list where labels$outcomeCount is the class label per
-patient</li>
-<li>hyperParameters - a named list of the hyperparameters</li>
-<li>settings - the settings object defined in the set function that has
-details such as seed.</li>
+<li>dataMatrix - the prepared data, a sparse matrix with rows as
+patients and columns as features when prepareData is
+<code>&quot;toSparseM&quot;</code></li>
+<li>labels - a data.frame where labels$outcomeCount is the class label
+(0 or 1) per patient</li>
+<li>hyperParameters - a named list with one value per
+hyperparameter</li>
+<li>settings - the settings from the set function, such as the seed</li>
 </ul>
-<p>The output should be the trained model.</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>fitMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(</span>
-<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>    dataMatrix,</span>
-<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>    labels,</span>
-<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>    hyperParameters,</span>
-<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>    settings</span>
-<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>    ) {</span>
-<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>  <span class="co"># set the seed for reproducibility</span></span>
-<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a>  <span class="fu">set.seed</span>(settings<span class="sc">$</span>seed)</span>
-<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a></span>
-<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a>  <span class="co"># add code here to call a function to train the classifier using the data</span></span>
-<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a>  <span class="co"># for the specified hyperparameters that are a named list in hyperParameters</span></span>
-<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="fu">madeUpModel</span>(</span>
-<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a>    <span class="at">X =</span> dataMatrix, </span>
-<span id="cb3-14"><a href="#cb3-14" tabindex="-1"></a>    <span class="at">Y =</span> labels<span class="sc">$</span>outcomeCount,</span>
-<span id="cb3-15"><a href="#cb3-15" tabindex="-1"></a>    <span class="at">hyperparameter1 =</span> hyperParameters<span class="sc">$</span>hyperparameter1,</span>
-<span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a>    <span class="at">hyperparameter2 =</span> hyperParameters<span class="sc">$</span>hyperparameter2</span>
-<span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a>    )</span>
-<span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a>  </span>
-<span id="cb3-19"><a href="#cb3-19" tabindex="-1"></a>  <span class="fu">return</span>(model)</span>
-<span id="cb3-20"><a href="#cb3-20" tabindex="-1"></a>}</span></code></pre></div>
+<p>and returns the fitted model.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>fitMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(dataMatrix, labels, hyperParameters, settings) {</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="co"># set the seed for reproducibility</span></span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="fu">set.seed</span>(settings<span class="sc">$</span>seed)</span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="fu">madeUpModel</span>(</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>    <span class="at">X =</span> dataMatrix,</span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>    <span class="at">Y =</span> labels<span class="sc">$</span>outcomeCount,</span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>    <span class="at">a =</span> hyperParameters<span class="sc">$</span>a,</span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>    <span class="at">b =</span> hyperParameters<span class="sc">$</span>b</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  )</span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a></span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>  <span class="fu">return</span>(model)</span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>}</span></code></pre></div>
+<p>An error in train or predict stops the search, so that problems in
+the model’s code show up at once. When the model knows that a candidate
+simply cannot be fitted, for example because it runs out of memory, it
+can call <code>stopCandidate()</code> instead. The search then warns,
+records the candidate with a missing performance and the message, and
+goes on with the next one; it stops only if every candidate is
+skipped.</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>fitMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(dataMatrix, labels, hyperParameters, settings) {</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="fu">tryCatch</span>(</span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>    <span class="fu">madeUpModel</span>(<span class="at">X =</span> dataMatrix, <span class="at">Y =</span> labels<span class="sc">$</span>outcomeCount, <span class="at">a =</span> hyperParameters<span class="sc">$</span>a),</span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>    <span class="at">madeUpOutOfMemory =</span> <span class="cf">function</span>(e) <span class="fu">stopCandidate</span>(<span class="st">&quot;out of memory&quot;</span>)</span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>  )</span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>  <span class="fu">return</span>(model)</span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>}</span></code></pre></div>
+<div id="resuming-an-interrupted-search" class="section level3">
+<h3>Resuming an interrupted search</h3>
+<p>A model whose candidates take long to fit, such as a deep learning
+model, can ask PLP to save its hyperparameter search with
+<code>resumeSearch = TRUE</code> in its settings. When
+<code>runPlp()</code> is then interrupted during the search, for example
+by a crash or a time limit, running it again with the same analysis
+folder resumes the search after the last finished candidate, and gives
+the same result as an uninterrupted search.
+<code>options(plp.resumeSearch = TRUE)</code> or <code>FALSE</code>
+turns this on or off for every model.</p>
+<p>The search is saved after each candidate under
+<code>&lt;analysisPath&gt;/hyperparameterSearch/</code>: the search
+history, the state of R’s random number generator, and the
+cross-validation predictions of the best candidate.
+<code>runPlp()</code> removes it once the result is saved and every step
+succeeded (the model fit, the test prediction and the evaluation); when
+a step failed, it keeps the search and says so in the log, and running
+the analysis again only refits the final model. <code>fitPlp()</code>
+removes it at the end of the fit.</p>
+<p>The search resumes only if nothing it depends on has changed: the
+data, labels and folds, the model settings, the hyperparameter settings
+and tuning metric, and the versions of PatientLevelPrediction and the
+model’s package. Seeds are part of this:
+<code>createDefaultSplitSetting()</code> and some model settings draw a
+random seed when no seed is given, and the default
+<code>analysisId</code> of <code>runPlp()</code> contains the date, so
+give fixed seeds and an <code>analysisId</code> to be able to resume.
+Changes in the code of a model package that is loaded with
+<code>devtools::load_all()</code> are not seen; delete the
+<code>hyperparameterSearch</code> folder to start over.</p>
+<p>For identical results, the train hook should set its seeds in each
+fit, as <code>fitMadeUp()</code> does above; random number generators
+outside R (Python, torch) are not saved with the search.</p>
+<p>PLP fingerprints the data and settings by their content. A model
+whose data or settings hold objects it cannot look into (environments,
+Python objects, database connections) is not resumed, unless it names a
+<code>fingerprint</code> function in its settings,
+<code>fingerprint(dataMatrix, labels, settings)</code>. Its result, any
+R object of vectors and lists, replaces the data and settings in the
+fingerprint; it should cover everything in them that changes the
+results, such as the contents of files the model reads.</p>
+</div>
 </div>
 <div id="predict" class="section level2">
 <h2>Predict</h2>
-<p>The prediction function specified by <code>predictRFunction</code>
-takes as input:</p>
+<p>The predict hook gets:</p>
 <ul>
-<li>plpModel: the model that was fit using trainRFunction</li>
-<li>data: either a new plpData object or the output of toSparseM()</li>
-<li>cohort: a target cohort or population data.frame</li>
+<li>plpModel - during the search the model returned by train, and after
+fitting the <code>plpModel</code></li>
+<li>data - during the search a part of the prepared data, and when
+predicting on new data a <code>plpData</code> object</li>
+<li>cohort - the patients to predict for</li>
 </ul>
-<p>The predict function needs to apply the model and then add a column
-called ‘value’ to the cohort data.frame with the predicted risks per
-patient.</p>
-</div>
-<div id="varimp" class="section level2">
-<h2>VarImp</h2>
-<p>The varImp function <code>varImpRFunction</code> must take as input
-the model and the covariateMap that is a data.frame with columns
-including covariateId, columnId.</p>
-<p>The output is covariateMap data.frame with two additional
-columns:</p>
-<ul>
-<li>included: (0 or 1) specifying whether the variable was used in the
-model</li>
-<li>covariateValue: the variable importance for the variable</li>
-</ul>
-</div>
-</div>
-<div id="algorithm-example" class="section level1">
-<h1>Algorithm Example</h1>
-<p>Below a fully functional algorithm example is given, however we
-highly recommend you to have a look at the available algorithms in the
-package (see GradientBoostingMachine.R for the set function,
-RClassifier.R for the fit and prediction function for R
-classifiers).</p>
-<div id="set-1" class="section level2">
-<h2>Set</h2>
-<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>setMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(<span class="at">a =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">6</span>), <span class="at">b =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="cn">NULL</span>) {</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>  <span class="co"># add input checks here...</span></span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a></span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">is.null</span>(seed)) {</span>
-<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a>    seed <span class="ot">&lt;-</span> <span class="fu">sample</span>(<span class="dv">100000</span>, <span class="dv">1</span>)</span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>  }</span>
-<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a></span>
-<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a>  param <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a>      <span class="at">a =</span> a,</span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>      <span class="at">b =</span> b</span>
-<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>    )</span>
-<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a></span>
-<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a>  settings <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a>    <span class="at">modelName =</span> <span class="st">&quot;Made Up&quot;</span>,</span>
-<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a>    <span class="at">requiresDenseMatrix =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a>    <span class="at">seed =</span> seed,</span>
-<span id="cb4-17"><a href="#cb4-17" tabindex="-1"></a>    <span class="at">trainRFunction =</span> <span class="st">&#39;fitMadeUp&#39;</span>,</span>
-<span id="cb4-18"><a href="#cb4-18" tabindex="-1"></a>    <span class="at">predictRFunction =</span> <span class="st">&#39;predictMadeUp&#39;</span>,</span>
-<span id="cb4-19"><a href="#cb4-19" tabindex="-1"></a>    <span class="at">varImpRFunction =</span> <span class="st">&#39;varImpMadeUp&#39;</span>,</span>
-<span id="cb4-20"><a href="#cb4-20" tabindex="-1"></a>    <span class="at">saveToJson =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb4-21"><a href="#cb4-21" tabindex="-1"></a>    <span class="at">saveType =</span> <span class="st">&quot;file&quot;</span></span>
-<span id="cb4-22"><a href="#cb4-22" tabindex="-1"></a>  )</span>
+<p>It returns the cohort with a column <code>value</code> holding the
+predicted risks. The rows must keep the original <code>rowId</code>s:
+<code>toSparseM()</code> numbers the matrix rows and keeps the original
+in <code>originalRowId</code>.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>predictMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(plpModel, data, cohort) {</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">inherits</span>(data, <span class="st">&quot;plpData&quot;</span>)) {</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a>    matrixObjects <span class="ot">&lt;-</span> <span class="fu">toSparseM</span>(</span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>      <span class="at">plpData =</span> data,</span>
+<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a>      <span class="at">cohort =</span> cohort,</span>
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>      <span class="at">map =</span> plpModel<span class="sc">$</span>covariateImportance <span class="sc">%&gt;%</span></span>
+<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a>        dplyr<span class="sc">::</span><span class="fu">select</span>(<span class="st">&quot;columnId&quot;</span>, <span class="st">&quot;covariateId&quot;</span>)</span>
+<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a>    )</span>
+<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> matrixObjects<span class="sc">$</span>dataMatrix</span>
+<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>    cohort <span class="ot">&lt;-</span> matrixObjects<span class="sc">$</span>labels</span>
+<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
+<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> data</span>
+<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a>  }</span>
+<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a></span>
+<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">inherits</span>(plpModel, <span class="st">&quot;plpModel&quot;</span>)) {</span>
+<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a>    model <span class="ot">&lt;-</span> plpModel<span class="sc">$</span>model</span>
+<span id="cb4-17"><a href="#cb4-17" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
+<span id="cb4-18"><a href="#cb4-18" tabindex="-1"></a>    model <span class="ot">&lt;-</span> plpModel</span>
+<span id="cb4-19"><a href="#cb4-19" tabindex="-1"></a>  }</span>
+<span id="cb4-20"><a href="#cb4-20" tabindex="-1"></a></span>
+<span id="cb4-21"><a href="#cb4-21" tabindex="-1"></a>  prediction <span class="ot">&lt;-</span> cohort</span>
+<span id="cb4-22"><a href="#cb4-22" tabindex="-1"></a>  prediction<span class="sc">$</span>value <span class="ot">&lt;-</span> stats<span class="sc">::</span><span class="fu">predict</span>(model, newData)</span>
 <span id="cb4-23"><a href="#cb4-23" tabindex="-1"></a></span>
-<span id="cb4-24"><a href="#cb4-24" tabindex="-1"></a>  <span class="co"># now create list of all combinations:</span></span>
-<span id="cb4-25"><a href="#cb4-25" tabindex="-1"></a>  result <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb4-26"><a href="#cb4-26" tabindex="-1"></a>    <span class="at">fitFunction =</span> <span class="st">&quot;fitBinaryClassifier&quot;</span>, <span class="co"># this is an existing wrapper fit function</span></span>
-<span id="cb4-27"><a href="#cb4-27" tabindex="-1"></a>    <span class="at">param =</span> param,</span>
-<span id="cb4-28"><a href="#cb4-28" tabindex="-1"></a>    <span class="at">settings =</span> settings</span>
-<span id="cb4-29"><a href="#cb4-29" tabindex="-1"></a>  )</span>
-<span id="cb4-30"><a href="#cb4-30" tabindex="-1"></a>  <span class="fu">class</span>(result) <span class="ot">&lt;-</span> <span class="st">&quot;modelSettings&quot;</span></span>
-<span id="cb4-31"><a href="#cb4-31" tabindex="-1"></a></span>
-<span id="cb4-32"><a href="#cb4-32" tabindex="-1"></a>  <span class="fu">return</span>(result)</span>
-<span id="cb4-33"><a href="#cb4-33" tabindex="-1"></a>}</span></code></pre></div>
-</div>
-<div id="fit-1" class="section level2">
-<h2>Fit</h2>
-<p>The fit function needs to take a dataMatrix with the features per
-patient, a label vector with the class labels for each patient, the
-hyperparameters and the model settings.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>fitMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>    dataMatrix,</span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>    labels,</span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>    hyperParameters,</span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>    settings</span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>    ) {</span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>  <span class="co"># set the seed for reproducibility</span></span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>  <span class="fu">set.seed</span>(settings<span class="sc">$</span>seed)</span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a></span>
-<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a>  <span class="co"># add code here to call a function to train the classifier using the data</span></span>
-<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>  <span class="co"># for the specified hyperparameters that are a named list in hyperParameters</span></span>
-<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="fu">madeUpModel</span>(</span>
-<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a>    <span class="at">X =</span> dataMatrix, </span>
-<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a>    <span class="at">Y =</span> labels<span class="sc">$</span>outcomeCount,</span>
-<span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a>    <span class="at">hyperparameter1 =</span> hyperParameters<span class="sc">$</span>hyperparameter1,</span>
-<span id="cb5-16"><a href="#cb5-16" tabindex="-1"></a>    <span class="at">hyperparameter2 =</span> hyperParameters<span class="sc">$</span>hyperparameter2</span>
-<span id="cb5-17"><a href="#cb5-17" tabindex="-1"></a>    )</span>
-<span id="cb5-18"><a href="#cb5-18" tabindex="-1"></a>  </span>
-<span id="cb5-19"><a href="#cb5-19" tabindex="-1"></a>  <span class="fu">return</span>(model)</span>
-<span id="cb5-20"><a href="#cb5-20" tabindex="-1"></a>}</span></code></pre></div>
-</div>
-<div id="predict-1" class="section level2">
-<h2>Predict</h2>
-<p>The final step is to create a predict function for the model. In the
-example above the prediction function in the settings was
-<code>predictRFunction = &#39;predictMadeUp&#39;</code>, so a
-<code>predictMadeUp</code> function is required when applying the model.
-The predict function needs to take as input the plpModel returned by the
-fit function, new data to apply the model on and the cohort specifying
-the patients of interest to make the prediction for.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>predictMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(plpModel, data, cohort) {</span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">class</span>(data) <span class="sc">==</span> <span class="st">&quot;plpData&quot;</span>) {</span>
-<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>    <span class="co"># convert</span></span>
-<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>    matrixObjects <span class="ot">&lt;-</span> <span class="fu">toSparseM</span>(</span>
-<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>      <span class="at">plpData =</span> data,</span>
-<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>      <span class="at">cohort =</span> cohort,</span>
-<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>      <span class="at">map =</span> plpModel<span class="sc">$</span>covariateImportance <span class="sc">%&gt;%</span></span>
-<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a>        dplyr<span class="sc">::</span><span class="fu">select</span>(<span class="st">&quot;columnId&quot;</span>, <span class="st">&quot;covariateId&quot;</span>)</span>
-<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a>    )</span>
-<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a></span>
-<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> matrixObjects<span class="sc">$</span>dataMatrix</span>
-<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a>    cohort <span class="ot">&lt;-</span> matrixObjects<span class="sc">$</span>labels</span>
-<span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
-<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a>    newData <span class="ot">&lt;-</span> data</span>
-<span id="cb6-15"><a href="#cb6-15" tabindex="-1"></a>  }</span>
-<span id="cb6-16"><a href="#cb6-16" tabindex="-1"></a></span>
-<span id="cb6-17"><a href="#cb6-17" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">class</span>(plpModel) <span class="sc">==</span> <span class="st">&quot;plpModel&quot;</span>) {</span>
-<span id="cb6-18"><a href="#cb6-18" tabindex="-1"></a>    model <span class="ot">&lt;-</span> plpModel<span class="sc">$</span>model</span>
-<span id="cb6-19"><a href="#cb6-19" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
-<span id="cb6-20"><a href="#cb6-20" tabindex="-1"></a>    model <span class="ot">&lt;-</span> plpModel</span>
-<span id="cb6-21"><a href="#cb6-21" tabindex="-1"></a>  }</span>
-<span id="cb6-22"><a href="#cb6-22" tabindex="-1"></a></span>
-<span id="cb6-23"><a href="#cb6-23" tabindex="-1"></a>  cohort<span class="sc">$</span>value <span class="ot">&lt;-</span> stats<span class="sc">::</span><span class="fu">predict</span>(model, newData)</span>
-<span id="cb6-24"><a href="#cb6-24" tabindex="-1"></a></span>
-<span id="cb6-25"><a href="#cb6-25" tabindex="-1"></a>  <span class="co"># fix the rowIds to be the old ones</span></span>
-<span id="cb6-26"><a href="#cb6-26" tabindex="-1"></a>  <span class="co"># now use the originalRowId and remove the matrix rowId</span></span>
-<span id="cb6-27"><a href="#cb6-27" tabindex="-1"></a>  cohort <span class="ot">&lt;-</span> cohort <span class="sc">%&gt;%</span></span>
-<span id="cb6-28"><a href="#cb6-28" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">select</span>(<span class="sc">-</span><span class="st">&quot;rowId&quot;</span>) <span class="sc">%&gt;%</span></span>
-<span id="cb6-29"><a href="#cb6-29" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">rename</span>(<span class="at">rowId =</span> <span class="st">&quot;originalRowId&quot;</span>)</span>
-<span id="cb6-30"><a href="#cb6-30" tabindex="-1"></a></span>
-<span id="cb6-31"><a href="#cb6-31" tabindex="-1"></a>  <span class="fu">attr</span>(cohort, <span class="st">&quot;metaData&quot;</span>) <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">modelType =</span> <span class="fu">attr</span>(plpModel, <span class="st">&quot;modelType&quot;</span>))</span>
-<span id="cb6-32"><a href="#cb6-32" tabindex="-1"></a>  <span class="fu">return</span>(cohort)</span>
-<span id="cb6-33"><a href="#cb6-33" tabindex="-1"></a>}</span></code></pre></div>
-<p>As the madeup model uses the standard R prediction, it has the same
-prediction function as xgboost, so we could have not added a new
-prediction function and instead made the
-<code>predictRFunction = &#39;predictXgboost&#39;</code>.</p>
+<span id="cb4-24"><a href="#cb4-24" tabindex="-1"></a>  <span class="co"># give back the original rowIds</span></span>
+<span id="cb4-25"><a href="#cb4-25" tabindex="-1"></a>  prediction <span class="ot">&lt;-</span> prediction <span class="sc">%&gt;%</span></span>
+<span id="cb4-26"><a href="#cb4-26" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">select</span>(<span class="sc">-</span><span class="st">&quot;rowId&quot;</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb4-27"><a href="#cb4-27" tabindex="-1"></a>    dplyr<span class="sc">::</span><span class="fu">rename</span>(<span class="at">rowId =</span> <span class="st">&quot;originalRowId&quot;</span>)</span>
+<span id="cb4-28"><a href="#cb4-28" tabindex="-1"></a></span>
+<span id="cb4-29"><a href="#cb4-29" tabindex="-1"></a>  <span class="fu">attr</span>(prediction, <span class="st">&quot;metaData&quot;</span>) <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">modelType =</span> <span class="fu">attr</span>(plpModel, <span class="st">&quot;modelType&quot;</span>))</span>
+<span id="cb4-30"><a href="#cb4-30" tabindex="-1"></a>  <span class="fu">return</span>(prediction)</span>
+<span id="cb4-31"><a href="#cb4-31" tabindex="-1"></a>}</span></code></pre></div>
+<p>As the madeUp model uses the standard R prediction, it could reuse
+xgboost’s prediction function instead:
+<code>predict = &quot;PatientLevelPrediction::predictXgboost&quot;</code>.</p>
 </div>
 <div id="variable-importance" class="section level2">
 <h2>Variable importance</h2>
-<p>Each classifier needs a variable importance function specified. This
-takes as input the model and a data.frame called covariateMap that
-specifies the covariateIds and their corresponding columnId in the
-feature matrix.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>varImpMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(</span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>    model,</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>    covariateMap</span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>    ) {</span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>  </span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>  variableImportance <span class="ot">&lt;-</span> <span class="fu">tryCatch</span>(</span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a>      {</span>
-<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>        varImp <span class="ot">&lt;-</span> reticulate<span class="sc">::</span><span class="fu">py_to_r</span>(model<span class="sc">$</span>feature_importances_)</span>
-<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a>        varImp[<span class="fu">is.na</span>(varImp)] <span class="ot">&lt;-</span> <span class="dv">0</span></span>
-<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>        </span>
-<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a>        covariateMap<span class="sc">$</span>covariateValue <span class="ot">&lt;-</span> <span class="fu">unlist</span>(varImp)</span>
-<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a>        covariateMap<span class="sc">$</span>included <span class="ot">&lt;-</span> <span class="dv">1</span></span>
-<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a>      },</span>
-<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a>      <span class="at">error =</span> <span class="cf">function</span>(e) {</span>
-<span id="cb7-15"><a href="#cb7-15" tabindex="-1"></a>        ParallelLogger<span class="sc">::</span><span class="fu">logInfo</span>(e)</span>
-<span id="cb7-16"><a href="#cb7-16" tabindex="-1"></a>        <span class="fu">return</span>(<span class="cn">NULL</span>)</span>
-<span id="cb7-17"><a href="#cb7-17" tabindex="-1"></a>      }</span>
-<span id="cb7-18"><a href="#cb7-18" tabindex="-1"></a>    )</span>
-<span id="cb7-19"><a href="#cb7-19" tabindex="-1"></a>  </span>
-<span id="cb7-20"><a href="#cb7-20" tabindex="-1"></a>  <span class="fu">return</span>(variableImportance)</span>
-<span id="cb7-21"><a href="#cb7-21" tabindex="-1"></a>}</span></code></pre></div>
+<p>The variableImportance hook gets the fitted model and a data.frame
+called covariateMap with the covariateId and columnId of each column of
+the feature matrix. It returns a data.frame with the columns
+covariateId, covariateValue (the importance) and included (1 if the
+model uses the covariate, otherwise 0). If it fails, the model is still
+fitted, without importances.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>varImpMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>(model, covariateMap) {</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  covariateMap<span class="sc">$</span>covariateValue <span class="ot">&lt;-</span> <span class="fu">madeUpImportance</span>(model)[covariateMap<span class="sc">$</span>columnId]</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>  covariateMap<span class="sc">$</span>included <span class="ot">&lt;-</span> <span class="fu">as.numeric</span>(covariateMap<span class="sc">$</span>covariateValue <span class="sc">!=</span> <span class="dv">0</span>)</span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="fu">return</span>(covariateMap[, <span class="fu">c</span>(<span class="st">&quot;covariateId&quot;</span>, <span class="st">&quot;covariateValue&quot;</span>, <span class="st">&quot;included&quot;</span>)])</span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>}</span></code></pre></div>
+</div>
+<div id="saving-and-loading" class="section level2">
+<h2>Saving and loading</h2>
+<p>A save handler is a function that returns a list with:</p>
+<ul>
+<li>save - a function of the fitted model and a file path that writes
+the model</li>
+<li>load - a function of a file path that reads it back</li>
+<li>fileName - optionally, the name of the file (or folder) to write in
+the model folder, a plain name without a path; the default is
+<code>&quot;model.json&quot;</code></li>
+</ul>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>saveLoadMadeUp <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  <span class="fu">list</span>(</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>    <span class="at">fileName =</span> <span class="st">&quot;model.rds&quot;</span>,</span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>    <span class="at">save =</span> <span class="cf">function</span>(model, file) <span class="fu">saveRDS</span>(model, file),</span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>    <span class="at">load =</span> <span class="cf">function</span>(file) <span class="fu">readRDS</span>(file)</span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>  )</span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>}</span></code></pre></div>
+<p><code>savePlpModel()</code> calls save with
+<code>file.path(modelFolder, fileName)</code> and
+<code>loadPlpModel()</code> calls load with the same path.</p>
 </div>
 </div>
 <div id="acknowledgments" class="section level1">
 <h1>Acknowledgments</h1>
 <p>Considerable work has been dedicated to provide the
 <code>PatientLevelPrediction</code> package.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="fu">citation</span>(<span class="st">&quot;PatientLevelPrediction&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">citation</span>(<span class="st">&quot;PatientLevelPrediction&quot;</span>)</span></code></pre></div>
 <pre><code>## To cite PatientLevelPrediction in publications use:
 ## 
 ##   Reps JM, Schuemie MJ, Suchard MA, Ryan PB, Rijnbeek P (2018). &quot;Design

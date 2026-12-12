@@ -2,82 +2,68 @@
 library(PatientLevelPrediction)
 
 ## ----echo = TRUE, eval=FALSE--------------------------------------------------
-# createAgeSpline <- function(knots = 5) {
+# createCapCovariate <- function(covariateId, quantile = 0.99) {
 #   # create list of inputs to implement function
 #   featureEngineeringSettings <- list(
-#     knots = knots
+#     covariateId = covariateId,
+#     quantile = quantile
 #   )
 # 
-#   # specify the function that will implement the sampling
-#   attr(featureEngineeringSettings, "fun") <- "implementAgeSplines"
+#   # specify the function that will implement the feature engineering
+#   attr(featureEngineeringSettings, "fun") <- "implementCapCovariate"
 # 
-#   # make sure the object returned is of class "sampleSettings"
+#   # make sure the object returned is of class "featureEngineeringSettings"
 #   class(featureEngineeringSettings) <- "featureEngineeringSettings"
 #   return(featureEngineeringSettings)
 # }
 
 ## ----tidy=FALSE,eval=FALSE----------------------------------------------------
-# implementAgeSplines <- function(trainData, featureEngineeringSettings, model = NULL) {
-#   # if there is a model, it means this function is called through applyFeatureengineering, meaning it   # should apply the model fitten on training data to the test data
-#   if (is.null(model)) {
-#     knots <- featureEngineeringSettings$knots
-#     ageData <- trainData$labels
-#     y <- ageData$outcomeCount
-#     X <- ageData$ageYear
-#     model <- mgcv::gam(
-#       y ~ s(X, bs = "cr", k = knots, m = 2)
-#     )
-#     newData <- data.frame(
-#       rowId = ageData$rowId,
-#       covariateId = 2002,
-#       covariateValue = model$fitted.values
-#     )
-#   } else {
-#     ageData <- trainData$labels
-#     X <- trainData$labels$ageYear
-#     y <- ageData$outcomeCount
-#     newData <- data.frame(y = y, X = X)
-#     yHat <- predict(model, newData)
-#     newData <- data.frame(
-#       rowId = trainData$labels$rowId,
-#       covariateId = 2002,
-#       covariateValue = yHat
-#     )
+# implementCapCovariate <- function(trainData, featureEngineeringSettings, cap = NULL) {
+#   covariateId <- featureEngineeringSettings$covariateId
+# 
+#   # during training, learn the cap from the training data
+#   if (is.null(cap)) {
+#     cap <- trainData$covariateData$covariates |>
+#       dplyr::filter(.data$covariateId == !!covariateId) |>
+#       dplyr::pull(.data$covariateValue) |>
+#       stats::quantile(featureEngineeringSettings$quantile, names = FALSE)
 #   }
 # 
-#   # remove existing age if in covariates
+#   # change the data in place
 #   trainData$covariateData$covariates <- trainData$covariateData$covariates |>
-#     dplyr::filter(!.data$covariateId %in% c(1002))
+#     dplyr::mutate(covariateValue = dplyr::if_else(
+#       .data$covariateId == !!covariateId & .data$covariateValue > !!cap,
+#       !!cap,
+#       .data$covariateValue
+#     ))
 # 
-#   # update covRef
-#   Andromeda::appendToTable(
-#     trainData$covariateData$covariateRef,
-#     data.frame(
-#       covariateId = 2002,
-#       covariateName = "Cubic restricted age splines",
-#       analysisId = 2,
-#       conceptId = 2002
-#     )
-#   )
-# 
-#   # update covariates
-#   Andromeda::appendToTable(trainData$covariateData$covariates, newData)
-# 
-#   featureEngineering <- list(
-#     funct = "implementAgeSplines",
+#   # record how to repeat this step when the model is applied to new data
+#   trainData <- recordFeatureEngineeringStep(
+#     trainData,
+#     funct = "implementCapCovariate",
 #     settings = list(
 #       featureEngineeringSettings = featureEngineeringSettings,
-#       model = model
+#       cap = cap
 #     )
-#   )
-# 
-#   attr(trainData$covariateData, "metaData")$featureEngineering <- listAppend(
-#     attr(trainData$covariateData, "metaData")$featureEngineering,
-#     featureEngineering
 #   )
 # 
 #   return(trainData)
 # }
+
+## ----tidy=FALSE,eval=FALSE----------------------------------------------------
+# capAge <- createCapCovariate(covariateId = 1002, quantile = 0.99)
+# 
+# plpResult <- runPlp(
+#   plpData = plpData,
+#   outcomeId = 3,
+#   featureEngineeringSettings = capAge,
+#   executeSettings = createExecuteSettings(
+#     runSplitData = TRUE,
+#     runFeatureEngineering = TRUE,
+#     runModelDevelopment = TRUE
+#   ),
+#   saveDirectory = file.path(tempdir(), "capAge")
+# )
 
 ## ----tidy=TRUE,eval=TRUE------------------------------------------------------
 citation("PatientLevelPrediction")

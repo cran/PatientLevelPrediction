@@ -91,10 +91,10 @@
 #     method = method
 #     )
 # 
-#   # specify the function that will implement the sampling
+#   # specify the function that will implement the feature engineering
 #   attr(featureEngineeringSettings, "fun") <- "implementPollutants"
 # 
-#   # make sure the object returned is of class "sampleSettings"
+#   # make sure the object returned is of class "featureEngineeringSettings"
 #   class(featureEngineeringSettings) <- "featureEngineeringSettings"
 #   return(featureEngineeringSettings)
 # 
@@ -138,17 +138,13 @@
 #   # update covariates
 #   Andromeda::appendToTable(trainData$covariateData$covariates, newData)
 # 
-#   featureEngineering <- list(
+#   trainData <- recordFeatureEngineeringStep(
+#     trainData,
 #     funct = 'implementPollutants',
 #     settings = list(
 #       featureEngineeringSettings = featureEngineeringSettings,
 #       model = model
 #     )
-#   )
-# 
-#   attr(trainData$covariateData, 'metaData')$featureEngineering = listAppend(
-#     attr(trainData$covariateData, 'metaData')$featureEngineering,
-#     featureEngineering
 #   )
 # 
 #   trainData$model <- model
@@ -158,8 +154,8 @@
 
 ## ----echo=TRUE, message=FALSE, warning=FALSE, eval=FALSE----------------------
 # featureEngineeringSettingsPol <- createPollutants('QNCV')
-# trainDataPol <- implementPollutants(trainData, featureEngineeringSettings)
-# testDataPol <- implementPollutants(testData, featureEngineeringSettings, trainDataPol$model)
+# trainDataPol <- implementPollutants(trainData, featureEngineeringSettingsPol)
+# testDataPol <- implementPollutants(testData, featureEngineeringSettingsPol, trainDataPol$model)
 
 ## ----echo=TRUE, message=FALSE, warning=FALSE, eval=FALSE----------------------
 # analysisId <- '1'

@@ -12,7 +12,7 @@
 
 <meta name="author" content="Jared Houghtaling" />
 
-<meta name="date" content="2026-11-20" />
+<meta name="date" content="2026-12-12" />
 
 <title>Integration of GIS Data Into OHDSI Model Building</title>
 
@@ -342,7 +342,7 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 <h1 class="title toc-ignore">Integration of GIS Data Into OHDSI Model
 Building</h1>
 <h4 class="author">Jared Houghtaling</h4>
-<h4 class="date">2026-11-20</h4>
+<h4 class="date">2026-12-12</h4>
 
 
 
@@ -496,10 +496,10 @@ create two functions, <code>createPollutants</code> and
 <span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a>    <span class="at">method =</span> method</span>
 <span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a>    )</span>
 <span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a>  </span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>  <span class="co"># specify the function that will implement the sampling</span></span>
+<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>  <span class="co"># specify the function that will implement the feature engineering</span></span>
 <span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>  <span class="fu">attr</span>(featureEngineeringSettings, <span class="st">&quot;fun&quot;</span>) <span class="ot">&lt;-</span> <span class="st">&quot;implementPollutants&quot;</span></span>
 <span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a></span>
-<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a>  <span class="co"># make sure the object returned is of class &quot;sampleSettings&quot;</span></span>
+<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a>  <span class="co"># make sure the object returned is of class &quot;featureEngineeringSettings&quot;</span></span>
 <span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a>  <span class="fu">class</span>(featureEngineeringSettings) <span class="ot">&lt;-</span> <span class="st">&quot;featureEngineeringSettings&quot;</span></span>
 <span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a>  <span class="fu">return</span>(featureEngineeringSettings)</span>
 <span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a>  </span>
@@ -543,28 +543,30 @@ create two functions, <code>createPollutants</code> and
 <span id="cb4-54"><a href="#cb4-54" tabindex="-1"></a>  <span class="co"># update covariates</span></span>
 <span id="cb4-55"><a href="#cb4-55" tabindex="-1"></a>  Andromeda<span class="sc">::</span><span class="fu">appendToTable</span>(trainData<span class="sc">$</span>covariateData<span class="sc">$</span>covariates, newData)</span>
 <span id="cb4-56"><a href="#cb4-56" tabindex="-1"></a>  </span>
-<span id="cb4-57"><a href="#cb4-57" tabindex="-1"></a>  featureEngineering <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb4-58"><a href="#cb4-58" tabindex="-1"></a>    <span class="at">funct =</span> <span class="st">&#39;implementPollutants&#39;</span>,</span>
-<span id="cb4-59"><a href="#cb4-59" tabindex="-1"></a>    <span class="at">settings =</span> <span class="fu">list</span>(</span>
-<span id="cb4-60"><a href="#cb4-60" tabindex="-1"></a>      <span class="at">featureEngineeringSettings =</span> featureEngineeringSettings,</span>
-<span id="cb4-61"><a href="#cb4-61" tabindex="-1"></a>      <span class="at">model =</span> model</span>
-<span id="cb4-62"><a href="#cb4-62" tabindex="-1"></a>    )</span>
-<span id="cb4-63"><a href="#cb4-63" tabindex="-1"></a>  )</span>
-<span id="cb4-64"><a href="#cb4-64" tabindex="-1"></a>  </span>
-<span id="cb4-65"><a href="#cb4-65" tabindex="-1"></a>  <span class="fu">attr</span>(trainData<span class="sc">$</span>covariateData, <span class="st">&#39;metaData&#39;</span>)<span class="sc">$</span>featureEngineering <span class="ot">=</span> <span class="fu">listAppend</span>(</span>
-<span id="cb4-66"><a href="#cb4-66" tabindex="-1"></a>    <span class="fu">attr</span>(trainData<span class="sc">$</span>covariateData, <span class="st">&#39;metaData&#39;</span>)<span class="sc">$</span>featureEngineering,</span>
-<span id="cb4-67"><a href="#cb4-67" tabindex="-1"></a>    featureEngineering</span>
-<span id="cb4-68"><a href="#cb4-68" tabindex="-1"></a>  )</span>
-<span id="cb4-69"><a href="#cb4-69" tabindex="-1"></a>  </span>
-<span id="cb4-70"><a href="#cb4-70" tabindex="-1"></a>  trainData<span class="sc">$</span>model <span class="ot">&lt;-</span> model</span>
-<span id="cb4-71"><a href="#cb4-71" tabindex="-1"></a>  </span>
-<span id="cb4-72"><a href="#cb4-72" tabindex="-1"></a>  <span class="fu">return</span>(trainData)</span>
-<span id="cb4-73"><a href="#cb4-73" tabindex="-1"></a>}</span></code></pre></div>
+<span id="cb4-57"><a href="#cb4-57" tabindex="-1"></a>  trainData <span class="ot">&lt;-</span> <span class="fu">recordFeatureEngineeringStep</span>(</span>
+<span id="cb4-58"><a href="#cb4-58" tabindex="-1"></a>    trainData,</span>
+<span id="cb4-59"><a href="#cb4-59" tabindex="-1"></a>    <span class="at">funct =</span> <span class="st">&#39;implementPollutants&#39;</span>,</span>
+<span id="cb4-60"><a href="#cb4-60" tabindex="-1"></a>    <span class="at">settings =</span> <span class="fu">list</span>(</span>
+<span id="cb4-61"><a href="#cb4-61" tabindex="-1"></a>      <span class="at">featureEngineeringSettings =</span> featureEngineeringSettings,</span>
+<span id="cb4-62"><a href="#cb4-62" tabindex="-1"></a>      <span class="at">model =</span> model</span>
+<span id="cb4-63"><a href="#cb4-63" tabindex="-1"></a>    )</span>
+<span id="cb4-64"><a href="#cb4-64" tabindex="-1"></a>  )</span>
+<span id="cb4-65"><a href="#cb4-65" tabindex="-1"></a>  </span>
+<span id="cb4-66"><a href="#cb4-66" tabindex="-1"></a>  trainData<span class="sc">$</span>model <span class="ot">&lt;-</span> model</span>
+<span id="cb4-67"><a href="#cb4-67" tabindex="-1"></a>  </span>
+<span id="cb4-68"><a href="#cb4-68" tabindex="-1"></a>  <span class="fu">return</span>(trainData)</span>
+<span id="cb4-69"><a href="#cb4-69" tabindex="-1"></a>}</span></code></pre></div>
+<p>This example applies the step by hand within one R session, so it can
+keep the fitted <code>mgcv</code> model and pass it back in for the test
+data. A step meant to run inside <code>runPlp()</code> and be saved with
+the model should record only values that can be saved as JSON, as
+described in
+<code>vignette(&#39;AddingCustomFeatureEngineering&#39;)</code>.</p>
 <p>We can then execute these functions to create training and test data
 objects that contain our extended covariates:</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>featureEngineeringSettingsPol <span class="ot">&lt;-</span> <span class="fu">createPollutants</span>(<span class="st">&#39;QNCV&#39;</span>)</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>trainDataPol <span class="ot">&lt;-</span> <span class="fu">implementPollutants</span>(trainData, featureEngineeringSettings)</span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>testDataPol <span class="ot">&lt;-</span> <span class="fu">implementPollutants</span>(testData, featureEngineeringSettings, trainDataPol<span class="sc">$</span>model)</span></code></pre></div>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>trainDataPol <span class="ot">&lt;-</span> <span class="fu">implementPollutants</span>(trainData, featureEngineeringSettingsPol)</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>testDataPol <span class="ot">&lt;-</span> <span class="fu">implementPollutants</span>(testData, featureEngineeringSettingsPol, trainDataPol<span class="sc">$</span>model)</span></code></pre></div>
 <p>Note that if we plot the output model of the <code>GAM</code> fitting
 in the <code>implementPollutants</code> function, we end up with a plot
 that aligns well with our underlying relationship between Odds Ratio and
